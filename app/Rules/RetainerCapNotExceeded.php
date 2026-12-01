@@ -12,6 +12,7 @@ use Closure;
 use Illuminate\Contracts\Validation\DataAwareRule;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Illuminate\Translation\PotentiallyTranslatedString;
 use Throwable;
 
@@ -62,7 +63,8 @@ class RetainerCapNotExceeded implements DataAwareRule, ValidationRule
         }
 
         $projectId = $this->data['project_id'] ?? $this->existingTimeEntry?->project_id;
-        if ($projectId === null || ! is_string($projectId)) {
+        // A malformed ID is reported by the project_id rule; querying with it would fail in the database.
+        if (! is_string($projectId) || ! Str::isUuid($projectId)) {
             return;
         }
 

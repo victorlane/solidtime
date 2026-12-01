@@ -10,6 +10,7 @@ use App\Models\Passport\Client;
 use App\Models\Passport\RefreshToken;
 use App\Models\Passport\Token;
 use App\Models\User;
+use DateInterval;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
@@ -87,6 +88,8 @@ class AuthServiceProvider extends ServiceProvider
 
         // Passport::tokensExpireIn(now()->addDays(15));
         // Passport::refreshTokensExpireIn(now()->addDays(30));
-        Passport::personalAccessTokensExpireIn(now()->addMonths(12));
+        // A fixed interval: a date would be turned into an interval against a later clock reading,
+        // which makes the lifetime a few microseconds short of a year.
+        Passport::personalAccessTokensExpireIn(new DateInterval('P1Y'));
     }
 }

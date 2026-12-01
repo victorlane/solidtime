@@ -360,6 +360,10 @@ class PermissionStore
     public function isMember(Organization $organization): bool
     {
         $actor = $this->actorResolver->resolve();
+        if ($actor instanceof UserActor) {
+            // Loads and caches the membership, so the permission checks that follow need no query.
+            return $this->getMember($organization, $actor->user) !== null;
+        }
 
         return $actor !== null && $actor->belongsTo($organization);
     }
@@ -371,6 +375,10 @@ class PermissionStore
      */
     private function permissionsForActor(Actor $actor, Organization $organization): array
     {
+        if ($actor instanceof UserActor) {
+            return $this->permissionsForUser($actor->user, $organization);
+        }
+
         $key = $actor->cacheKey().'|'.$organization->getKey();
 
         if (! isset($this->permissionCache[$key])) {
@@ -380,6 +388,28 @@ class PermissionStore
         }
 
         return $this->permissionCache[$key];
+    }
+
+    /**
+     * The permissions of a user, derived from their cached membership. One query per user and
+     * organization per request. A missing membership is not cached, so one created later in the
+     * same request is picked up.
+     *
+     * @return array<string>
+     */
+    private function permissionsForUser(User $user, Organization $organization): array
+    {
+        $key = (new UserActor($user))->cacheKey().'|'.$organization->getKey();
+        if (isset($this->permissionCache[$key])) {
+            return $this->permissionCache[$key];
+        }
+
+        $member = $this->getMember($organization, $user);
+        if ($member === null) {
+            return [];
+        }
+
+        return $this->permissionCache[$key] = UserActor::permissionsForMemberRole($member->role, $organization);
     }
 
     /**

@@ -42,6 +42,16 @@ class UserActor implements Actor
             return [];
         }
 
+        return self::permissionsForMemberRole($role, $organization);
+    }
+
+    /**
+     * The permissions a member with the given role has within the organization.
+     *
+     * @return array<string>
+     */
+    public static function permissionsForMemberRole(string $role, Organization $organization): array
+    {
         $permissions = PermissionStore::permissionsForRole($role);
 
         // If the organization allows employees to manage tasks and the user is an employee,

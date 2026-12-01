@@ -83,8 +83,11 @@ class ApiTokenController extends Controller
             /** @var Token $tokenModel */
             $tokenModel = $token->getToken();
 
-            if ($expiresAt === null) {
-                $tokenModel->expires_at = null;
+            // Store exactly the requested expiry. Passport turns it into an interval, and the OAuth
+            // server adds that interval to the real clock a moment later, so the derived value can
+            // land a second after what was asked for. "Never expires" is stored as null.
+            $tokenModel->expires_at = $expiresAt;
+            if ($tokenModel->isDirty('expires_at')) {
                 $tokenModel->save();
             }
 
