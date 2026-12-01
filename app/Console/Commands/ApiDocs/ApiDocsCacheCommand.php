@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\ApiDocs;
 
+use App\Extensions\Scramble\JsonCachedGenerator;
 use App\Http\Middleware\IncreaseMemoryLimitForApiDocs;
 use App\Service\MemoryLimit;
+use Dedoc\Scramble\Generator;
+use Dedoc\Scramble\Scramble;
 use Illuminate\Console\Command;
 use Throwable;
 
 /**
- * Warms Scramble's cache of the OpenAPI document, so `/docs/api` and `/docs/api.json` no longer
- * analyse every API controller on each request.
+ * Warms the cache of the OpenAPI document, so `/docs/api` and `/docs/api.json` no longer analyse
+ * every API controller on each request. The document is cached as JSON by JsonCachedGenerator,
+ * not through `scramble:cache`, whose serialized object this app's cache can not read back.
  *
  * Registered as an `optimize` task (see AppServiceProvider), which the production container runs on
  * every start. That container exits on the first failing command, so this command never fails: if
@@ -38,21 +42,21 @@ class ApiDocsCacheCommand extends Command
     /**
      * Execute the console command.
      */
-    public function handle(): int
+    public function handle(Generator $generator): int
     {
         MemoryLimit::raiseTo(IncreaseMemoryLimitForApiDocs::REQUIRED_MEMORY_LIMIT);
 
-        try {
-            $exitCode = $this->call('scramble:cache');
-        } catch (Throwable $exception) {
-            report($exception);
-            $this->warn('Could not cache the API documentation, it will be generated per request: '.$exception->getMessage());
+        foreach (array_keys(Scramble::getConfigurationsInstance()->all()) as $api) {
+            try {
+                JsonCachedGenerator::warm($generator, Scramble::getGeneratorConfig($api));
+            } catch (Throwable $exception) {
+                report($exception);
+                $this->warn("Could not cache the API documentation for [{$api}], it will be generated per request: ".$exception->getMessage());
 
-            return self::SUCCESS;
-        }
+                continue;
+            }
 
-        if ($exitCode !== self::SUCCESS) {
-            $this->warn('Could not cache the API documentation, it will be generated per request.');
+            $this->info("OpenAPI document cached for [{$api}] API.");
         }
 
         return self::SUCCESS;

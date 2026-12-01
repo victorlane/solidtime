@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Extensions\Scramble\JsonCachedGenerator;
 use App\Models\Client;
 use App\Models\FailedJob;
 use App\Models\Member;
@@ -26,6 +27,7 @@ use App\Service\IpLookup\IpLookupServiceContract;
 use App\Service\IpLookup\NoIpLookupService;
 use App\Service\PermissionStore;
 use DateTimeInterface;
+use Dedoc\Scramble\CacheableGenerator;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\SecurityScheme;
@@ -52,7 +54,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Both documentation routes resolve this; the replacement caches the document as JSON,
+        // which this app's cache (serializable_classes = false) can read back
+        $this->app->bind(CacheableGenerator::class, JsonCachedGenerator::class);
     }
 
     /**
