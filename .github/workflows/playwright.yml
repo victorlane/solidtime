@@ -75,6 +75,9 @@ jobs:
         run: php artisan octane:start --server=frankenphp --host=127.0.0.1 --port=8000 --workers=4 --max-requests=500 > /dev/null 2>&1 &
         env:
           OCTANE_SERVER: frankenphp
+          # This fork caps a time entry at 168 hours. Upstream's date-picker tests move
+          # entries across weeks and months, so the cap is lifted for e2e only.
+          TIME_ENTRY_MAX_DURATION_HOURS: '100000'
 
       - name: "Install Playwright Browsers"
         run: npx playwright install --with-deps

@@ -100,6 +100,12 @@ describe('shiftDuplicateInterval', () => {
         expect(durationMs).toBe(90 * 60 * 1000);
     });
 
+    test('returns the end in the UTC format the API accepts', () => {
+        const entry = { start: '2026-01-01T10:00:00Z', end: '2026-01-01T11:30:00Z' };
+        const shifted = shiftDuplicateInterval(entry);
+        expect(shifted.end).toBe('2026-01-01T13:00:00Z');
+    });
+
     test('copies a running entry unshifted', () => {
         const entry = { start: '2026-01-01T10:00:00Z', end: null };
         const shifted = shiftDuplicateInterval(entry);

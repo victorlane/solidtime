@@ -14,6 +14,7 @@ Fork changes to protect (`git log <target>/main ^upstream/main` has the full lis
 - **API middleware**: `auth.api` (`AuthenticateApi`), `update-api-token-last-used-at`, `ForceJsonResponse` priority, next to upstream's `check-organization-member`.
 - **Metadata on time entries** (`metadataRules()` / `getMetadata()` in `BaseFormRequest`), retainers, hideable nav items, business reporting, the API docs gate.
 - **Quick hour picker** (`QuickHourPicker.vue`, `TimeRangeSelector.vue`): a quick pick on a running timer stops it at the current minute.
+- **E2E adaptations to fork behaviour**: stopping an empty entry within 3s deletes it, so `e2e/utils/currentTimeEntry.ts` waits past that window (`waitPastDiscardWindow`) before stopping; and `playwright.yml` lifts the fork's 168h duration cap with `TIME_ENTRY_MAX_DURATION_HOURS`. New upstream e2e tests that stop a timer some other way may need the same wait.
 - **CI**: Node 24 in workflows, the fork's Postgres matrix in `phpunit.yml`, `build-harbor.yml` as the only image build, and `upstream-sync.yml`.
 - **Fork-owned paths** in `scripts/fork-owned-paths.txt` always take the fork's state.
 

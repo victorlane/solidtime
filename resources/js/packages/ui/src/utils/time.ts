@@ -198,7 +198,8 @@ export function shiftDuplicateInterval<T extends { start: string; end: string | 
         'second'
     );
     const newStart = entry.end;
-    const newEnd = getDayJsInstance()(entry.end).add(durationSeconds, 'second').format();
+    // The API only accepts UTC with a Z suffix; format() alone would emit the local offset.
+    const newEnd = getDayJsInstance()(entry.end).add(durationSeconds, 'second').utc().format();
     return { ...entry, start: newStart, end: newEnd };
 }
 

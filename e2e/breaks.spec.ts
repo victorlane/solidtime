@@ -7,6 +7,7 @@ import {
     newTimeEntryResponse,
     startOrStopTimerWithButton,
     stoppedTimeEntryResponse,
+    waitPastDiscardWindow,
 } from './utils/currentTimeEntry';
 import { createTimeEntryViaApi, updateOrganizationSettingViaApi } from './utils/api';
 
@@ -46,7 +47,7 @@ test('test that switching to a break stops the work timer and starts a break ent
 
     // The break bar offers a one-click resume that stops the break and restores
     // the interrupted work context
-    await page.waitForTimeout(1500);
+    await waitPastDiscardWindow(page);
     const resumeButton = page.getByRole('button', { name: 'Resume "Work before break"' });
     await expect(resumeButton).toBeVisible();
     await Promise.all([
@@ -87,7 +88,8 @@ test('test that stopping a break returns to an idle tracker where a fresh entry 
 
     // Stopping the break just ends it — no modal, the tracker returns to the
     // empty idle input with focus so typing starts a fresh entry
-    await page.waitForTimeout(1500);
+    // A running break does not use the red stop style startOrStopTimerWithButton checks for
+    await waitPastDiscardWindow(page);
     await Promise.all([
         stoppedTimeEntryResponse(page, { type: 'break' }),
         startOrStopTimerWithButton(page),
@@ -128,7 +130,8 @@ test('test that the more options dropdown can start a break directly', async ({ 
     await expect(page.getByRole('button', { name: /^Resume/ })).toHaveCount(0);
 
     // Cleanup: stop the break
-    await page.waitForTimeout(1500);
+    // A running break does not use the red stop style startOrStopTimerWithButton checks for
+    await waitPastDiscardWindow(page);
     await Promise.all([
         stoppedTimeEntryResponse(page, { type: 'break' }),
         startOrStopTimerWithButton(page),

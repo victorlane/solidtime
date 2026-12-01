@@ -1,12 +1,26 @@
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
+// Stopping an empty entry (no description, project, task or tags, which includes every
+// break) within 2 whole seconds of starting it (so anything under 3s) deletes it instead of saving it, so accidental
+// clicks leave nothing behind (isDiscardableEmptyEntry). Tests that stop a timer expect a
+// saved entry, so they first let the running entry outlive that window.
+const DISCARD_WINDOW_MS = 3500;
+
+export async function waitPastDiscardWindow(page: Page) {
+    await page.waitForTimeout(DISCARD_WINDOW_MS);
+}
+
 export async function startOrStopTimerWithButton(page: Page) {
-    await page
+    const button = page
         .getByTestId('dashboard_timer')
         .getByTestId('timer_button')
-        .and(page.locator(':visible'))
-        .click();
+        .and(page.locator(':visible'));
+    const isRunning = /bg-red-400\/80/.test((await button.getAttribute('class')) ?? '');
+    if (isRunning) {
+        await waitPastDiscardWindow(page);
+    }
+    await button.click();
 }
 
 export async function assertThatTimerHasStarted(page: Page) {
