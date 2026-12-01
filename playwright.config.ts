@@ -35,6 +35,10 @@ const browsers = [
               {
                   name: 'firefox',
                   use: { ...devices['Desktop Firefox'] },
+                  // Firefox runs markedly slower on the CI runners: tests with the employee
+                  // fixture (registration plus an emailed invitation) overrun 20s there while
+                  // passing in Chromium.
+                  timeout: 45 * 1000,
               },
           ]
         : []),
@@ -73,6 +77,7 @@ export default defineConfig({
             name: browser.name + root.suffix,
             testDir: root.testDir,
             use: browser.use,
+            timeout: 'timeout' in browser ? browser.timeout : undefined,
         }))
     ),
 
