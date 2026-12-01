@@ -6,7 +6,9 @@
 #   1. merge upstream/main into bmlabs/main   (scripts/sync-remote.sh, in a
 #      throwaway worktree, fork-owned paths enforced)
 #   2. push the result to a sync branch on bmlabs and wait for CI to go green
-#   3. fast-forward bmlabs/main to it and wait for "Build - Harbor"
+#   3. fast-forward bmlabs/main to it, then build the image on victorlane/solidtime
+#      (the repo with the Harbor credentials): push the commit as deploy/<sha>
+#      and dispatch "Build - Harbor" there
 #   4. bump the image in hetzner-infra/solidtime/deployment.yaml and push,
 #      so ArgoCD rolls it out (migrations run on start via AUTO_DB_MIGRATE)
 #   5. wait for the rollout in the cluster and check the running image
@@ -27,6 +29,8 @@ set -euo pipefail
 
 TARGET_REMOTE=bmlabs
 SOURCE_REMOTE=upstream
+# Images are built on this remote only; bmlabseu/solidtime has no Harbor credentials.
+BUILD_REMOTE=${BUILD_REMOTE:-origin}
 LAND_BRANCH=sync/upstream-main-into-main
 INFRA_DIR=${INFRA_DIR:-"$HOME/Personal/Projects/hetzner-infra"}
 DEPLOY_FILE=solidtime/deployment.yaml
@@ -89,17 +93,20 @@ git remote get-url "$TARGET_REMOTE" >/dev/null 2>&1 || die "no git remote '$TARG
 git remote get-url "$SOURCE_REMOTE" >/dev/null 2>&1 || die "no git remote '$SOURCE_REMOTE'"
 
 # git@github.com:owner/repo.git or https://github.com/owner/repo(.git) -> owner/repo
-GH_REPO=$(git remote get-url "$TARGET_REMOTE" | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')
+gh_repo_of() { git remote get-url "$1" | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##'; }
+GH_REPO=$(gh_repo_of "$TARGET_REMOTE")
+git remote get-url "$BUILD_REMOTE" >/dev/null 2>&1 || die "no git remote '$BUILD_REMOTE' (the repo that builds images)"
+BUILD_REPO=$(gh_repo_of "$BUILD_REMOTE")
 
 # ------------------------------------------------------------------ helpers
 
 # Wait for every workflow run GitHub starts for a commit, then fail if any failed.
 # $1 = commit sha, $2 = optional workflow name to restrict to
 wait_for_runs() {
-    local sha=$1 only=${2:-} json pending failed waited=0
-    say "waiting for GitHub Actions on ${sha:0:8} in $GH_REPO${only:+ ($only)}"
+    local sha=$1 only=${2:-} repo=${3:-$GH_REPO} json pending failed waited=0
+    say "waiting for GitHub Actions on ${sha:0:8} in $repo${only:+ ($only)}"
     while :; do
-        json=$(gh run list -R "$GH_REPO" --commit "$sha" --limit 50 \
+        json=$(gh run list -R "$repo" --commit "$sha" --limit 50 \
             --json databaseId,name,status,conclusion,event)
         if [ -n "$only" ]; then
             json=$(jq --arg n "$only" '[.[] | select(.name == $n)]' <<<"$json")
@@ -117,8 +124,23 @@ wait_for_runs() {
     jq -r '.[] | "  \(.conclusion // "?")\t\(.name)"' <<<"$json"
     failed=$(jq -r '[.[] | select(.conclusion != "success" and .conclusion != "skipped")] | map(.name) | join(", ")' <<<"$json")
     if [ -n "$failed" ]; then
-        die "failed: $failed  (gh run list -R $GH_REPO --commit $sha)"
+        die "failed: $failed  (gh run list -R $repo --commit $sha)"
     fi
+}
+
+# Build the image on the build repo: push the commit as deploy/<sha8> and
+# dispatch "Build - Harbor" on that branch, then wait for it.
+build_image() {
+    local sha=$1 branch="deploy/${1:0:8}" waited=0
+    say "building on $BUILD_REPO from $branch"
+    git push --quiet --force "$BUILD_REMOTE" "$sha:refs/heads/$branch"
+    gh workflow run "Build - Harbor" -R "$BUILD_REPO" --ref "$branch"
+    # The dispatched run takes a moment to show up under the commit.
+    until gh run list -R "$BUILD_REPO" --commit "$sha" --workflow "Build - Harbor" --json databaseId -q 'length' | grep -qv '^0$'; do
+        [ "$waited" -lt 120 ] || die "the Harbor build on $BUILD_REPO did not start"
+        sleep 5; waited=$((waited + 5))
+    done
+    wait_for_runs "$sha" "Build - Harbor" "$BUILD_REPO"
 }
 
 confirm() {
@@ -149,7 +171,7 @@ if [ -n "$DEPLOY_REV" ]; then
     step "3/5 image for ${RESULT_SHA:0:8}"
     git --no-pager log --oneline --no-decorate -1 "$RESULT_SHA"
     confirm "Deploy ${RESULT_SHA:0:8} live?" || die "stopped before deploying"
-    wait_for_runs "$RESULT_SHA" "Build - Harbor"
+    build_image "$RESULT_SHA"
 else
     if [ -n "$SHIP_BRANCH" ]; then
         git rev-parse --verify --quiet "$SHIP_BRANCH" >/dev/null || die "no local branch '$SHIP_BRANCH'"
@@ -205,7 +227,7 @@ else
     confirm "Push ${RESULT_SHA:0:8} to $TARGET_REMOTE/main and deploy it live?" || die "stopped before pushing main"
     # Plain push: fails instead of overwriting if main moved in the meantime.
     git push "$TARGET_REMOTE" "$RESULT_SHA:refs/heads/main"
-    wait_for_runs "$RESULT_SHA" "Build - Harbor"
+    build_image "$RESULT_SHA"
 fi
 
 # ------------------------------------------------------------ 4. deploy
