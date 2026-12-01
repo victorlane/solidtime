@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Models\Member;
 use App\Models\Organization;
 use App\Models\User;
 use App\Service\Auth\Actor;
@@ -299,9 +300,15 @@ class PermissionStore
      */
     private array $permissionCache = [];
 
+    /**
+     * @var array<string, Member>
+     */
+    private array $memberCache = [];
+
     public function clear(): void
     {
         $this->permissionCache = [];
+        $this->memberCache = [];
     }
 
     /**
@@ -346,6 +353,18 @@ class PermissionStore
     }
 
     /**
+     * Whether whoever is acting on the current request (a user or an organization API key)
+     * belongs to the organization. Upstream checks Auth::user() here; this fork resolves the
+     * actor instead, so organization API keys, which have no user, are not rejected.
+     */
+    public function isMember(Organization $organization): bool
+    {
+        $actor = $this->actorResolver->resolve();
+
+        return $actor !== null && $actor->belongsTo($organization);
+    }
+
+    /**
      * The permissions an actor has within an organization, resolved once per actor and organization.
      *
      * @return array<string>
@@ -361,6 +380,28 @@ class PermissionStore
         }
 
         return $this->permissionCache[$key];
+    }
+
+    /**
+     * The membership of the user in the organization, cached for the rest of the request.
+     */
+    public function getMember(Organization $organization, User $user): ?Member
+    {
+        $cacheKey = $user->getKey().'|'.$organization->getKey();
+        if (isset($this->memberCache[$cacheKey])) {
+            return $this->memberCache[$cacheKey];
+        }
+
+        $member = Member::query()
+            ->whereBelongsTo($organization, 'organization')
+            ->whereBelongsTo($user, 'user')
+            ->first();
+
+        if ($member !== null) {
+            $this->memberCache[$cacheKey] = $member;
+        }
+
+        return $member;
     }
 
     /**

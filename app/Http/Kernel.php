@@ -7,6 +7,7 @@ namespace App\Http;
 use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\AuthenticateApi;
 use App\Http\Middleware\CheckOrganizationBlocked;
+use App\Http\Middleware\CheckOrganizationMember;
 use App\Http\Middleware\EncryptCookies;
 use App\Http\Middleware\EnsureEmailIsVerified;
 use App\Http\Middleware\ForceHttps;
@@ -112,6 +113,7 @@ class Kernel extends HttpKernel
         'verified' => EnsureEmailIsVerified::class,
         'check-organization-blocked' => CheckOrganizationBlocked::class,
         'update-api-token-last-used-at' => UpdateApiTokenLastUsedAt::class,
+        'check-organization-member' => CheckOrganizationMember::class,
     ];
 
     public function __construct(Application $app, Router $router)
