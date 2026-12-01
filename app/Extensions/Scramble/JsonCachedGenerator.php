@@ -75,13 +75,16 @@ class JsonCachedGenerator extends CacheableGenerator
             return null;
         }
 
+        // Decoded as objects, not associative arrays: an empty JSON object (for example
+        // `"additionalProperties": {}`) would otherwise come back as an empty array and be
+        // served as `[]`, which is not valid OpenAPI. Only the top level becomes an array.
         try {
-            $document = json_decode($cached, true, flags: JSON_THROW_ON_ERROR);
+            $document = json_decode($cached, false, flags: JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }
 
-        return is_array($document) ? $document : null;
+        return is_object($document) ? get_object_vars($document) : null;
     }
 
     /**

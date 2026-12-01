@@ -76,7 +76,7 @@ class ApiDocsCacheCommandTest extends TestCaseWithDatabase
         config(['scramble.cache.store' => 'file', 'cache.serializable_classes' => false]);
         Cache::store('file')->forget('scramble.openapi:default');
         $this->withoutMockingConsoleOutput()->artisan('api-docs:cache');
-        $expected = json_decode((string) Cache::store('file')->get('scramble.openapi:default'), true);
+        $expected = Cache::store('file')->get('scramble.openapi:default');
         // From here on, generating the document again would fail the test
         $this->mock(Generator::class)->shouldNotReceive('generate');
 
@@ -85,9 +85,27 @@ class ApiDocsCacheCommandTest extends TestCaseWithDatabase
 
         // Assert
         $this->assertInstanceOf(CachedDocumentResult::class, $result);
-        $this->assertIsArray($expected);
-        $this->assertSame($expected, $result->spec());
+        $this->assertSame($expected, json_encode($result->spec(), JSON_THROW_ON_ERROR));
         $this->assertArrayHasKey('paths', $result->spec());
+
+        // Cleanup
+        Cache::store('file')->forget('scramble.openapi:default');
+    }
+
+    public function test_cached_document_is_identical_to_a_freshly_generated_one(): void
+    {
+        // Arrange
+        config(['scramble.cache.store' => 'file', 'cache.serializable_classes' => false]);
+        Cache::store('file')->forget('scramble.openapi:default');
+        $this->withoutMockingConsoleOutput()->artisan('api-docs:cache');
+        $config = Scramble::getGeneratorConfig(Scramble::DEFAULT_API);
+        $fresh = app(Generator::class)->generate($config)->spec();
+
+        // Act
+        $cached = app(CacheableGenerator::class)->generate($config)->spec();
+
+        // Assert: byte for byte, so empty objects stay `{}` instead of turning into `[]`
+        $this->assertSame(json_encode($fresh, JSON_THROW_ON_ERROR), json_encode($cached, JSON_THROW_ON_ERROR));
 
         // Cleanup
         Cache::store('file')->forget('scramble.openapi:default');
