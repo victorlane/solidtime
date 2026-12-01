@@ -1,0 +1,75 @@
+# Bi-weekly: check upstream solidtime for new commits and, if there are any,
+# open a pull request that merges them into main with every fork change kept.
+# Conflicts are resolved by Claude Code (scripts/ai.sh --pr). Never deploys:
+# after merging the PR, run `scripts/update.sh -y --deploy bmlabs/main`.
+#
+# Required repository secrets:
+#   UPSTREAM_SYNC_TOKEN  fine-grained PAT for bmlabseu/solidtime with
+#                        Contents, Pull requests and Workflows: read/write.
+#                        GITHUB_TOKEN cannot be used: it may not push changes
+#                        to .github/workflows, and its pushes do not trigger CI.
+#   CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY
+#                        only used when the merge conflicts.
+
+on:
+  schedule:
+    - cron: '0 6 1,15 * *' # 06:00 UTC on the 1st and 15th
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+name: Upstream sync PR
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: "Check secrets"
+        env:
+          SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::Set the UPSTREAM_SYNC_TOKEN secret (see the comment at the top of this workflow)."
+            exit 1
+          fi
+
+      - name: "Check out code"
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+
+      - name: "Configure git"
+        run: |
+          git config user.name "bmlabs upstream sync"
+          git config user.email "upstream-sync@users.noreply.github.com"
+          git remote add upstream https://github.com/solidtime-io/solidtime.git
+
+      - name: "Setup PHP"
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, dom, fileinfo, pgsql
+          tools: composer:v2
+
+      - name: "Use Node.js"
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+
+      - name: "Install Claude Code"
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: "Prepare the sync PR"
+        env:
+          TARGET_REMOTE: origin
+          GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: scripts/upstream-pr.sh

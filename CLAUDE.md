@@ -54,6 +54,19 @@ merge brings it back, remove it again.
 Everything else in `.github/workflows/` is a quality gate — phpunit, phpstan, pint, playwright,
 the npm jobs — and should stay green.
 
+## Upstream updates
+
+- `scripts/update.sh`: merge upstream, wait for CI, push `bmlabs/main`, deploy, wait for the rollout.
+  `--check` lists what is new, `--ship <branch>` continues from a resolved branch, and
+  `--deploy <rev>` only deploys something already on main.
+- `scripts/ai.sh`: the same flow, run by Claude Code, which also resolves conflicts.
+- `.github/workflows/upstream-sync.yml` runs `scripts/upstream-pr.sh` on the 1st and 15th of each
+  month. It opens a `sync/upstream-*` pull request, with conflicts resolved by `ai.sh --pr`, and never
+  deploys. It needs the `UPSTREAM_SYNC_TOKEN` secret and either `CLAUDE_CODE_OAUTH_TOKEN` or
+  `ANTHROPIC_API_KEY`.
+- The conflict rules both prompts share live in `scripts/ai-merge-rules.md`. When a new fork
+  feature has to survive merges, add it there.
+
 ## Dependencies must resolve for PHP 8.3
 
 CI and the production image both run PHP 8.3, while local machines may be newer. `composer.json`

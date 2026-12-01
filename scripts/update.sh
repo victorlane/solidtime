@@ -16,6 +16,11 @@
 #
 #   scripts/update.sh --ship <local-branch>
 #
+# The bi-weekly workflow (.github/workflows/upstream-sync.yml) opens the
+# merge as a pull request instead. Once that is merged, deploy it with:
+#
+#   scripts/update.sh -y --deploy bmlabs/main
+#
 # Your current checkout is never touched; all merging happens in a worktree.
 #
 set -euo pipefail
@@ -31,6 +36,7 @@ NAMESPACE=solidtime
 DEPLOYMENT=solidtime
 
 SHIP_BRANCH=
+DEPLOY_REV=
 SKIP_CI=0
 ASSUME_YES=0
 CHECK_ONLY=0
@@ -43,6 +49,8 @@ Usage: scripts/update.sh [options]
   --check               only report what upstream has that bmlabs does not
   --ship <branch>       skip the merge; test and deploy an already-merged
                         local branch (use after resolving conflicts)
+  --deploy <rev>        only deploy: <rev> is already on bmlabs/main (e.g. a
+                        merged sync PR); waits for its image, then rolls out
   --skip-ci             do not wait for CI on the sync branch (not advised)
   -y, --yes             do not ask before pushing to bmlabs/main
   -h, --help            this text
@@ -59,6 +67,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --check)   CHECK_ONLY=1; shift ;;
         --ship)    SHIP_BRANCH=${2:?missing branch for --ship}; shift 2 ;;
+        --deploy)  DEPLOY_REV=${2:?missing revision for --deploy}; shift 2 ;;
         --skip-ci) SKIP_CI=1; shift ;;
         -y|--yes)  ASSUME_YES=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -132,61 +141,72 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-if [ -n "$SHIP_BRANCH" ]; then
-    git rev-parse --verify --quiet "$SHIP_BRANCH" >/dev/null || die "no local branch '$SHIP_BRANCH'"
-    RESULT_SHA=$(git rev-parse "$SHIP_BRANCH")
-    say "shipping existing branch $SHIP_BRANCH (${RESULT_SHA:0:8})"
+if [ -n "$DEPLOY_REV" ]; then
+    # A sync PR was merged already (scripts/upstream-pr.sh); CI ran on the PR.
+    RESULT_SHA=$(git rev-parse --verify --quiet "$DEPLOY_REV^{commit}") || die "unknown revision '$DEPLOY_REV'"
+    git merge-base --is-ancestor "$RESULT_SHA" "$TARGET_REMOTE/main" \
+        || die "${RESULT_SHA:0:8} is not on $TARGET_REMOTE/main; merge it first"
+    step "3/5 image for ${RESULT_SHA:0:8}"
+    git --no-pager log --oneline --no-decorate -1 "$RESULT_SHA"
+    confirm "Deploy ${RESULT_SHA:0:8} live?" || die "stopped before deploying"
+    wait_for_runs "$RESULT_SHA" "Build - Harbor"
 else
-    if [ "$NEW" -eq 0 ]; then
-        say "nothing to update."
-        exit 0
+    if [ -n "$SHIP_BRANCH" ]; then
+        git rev-parse --verify --quiet "$SHIP_BRANCH" >/dev/null || die "no local branch '$SHIP_BRANCH'"
+        RESULT_SHA=$(git rev-parse "$SHIP_BRANCH")
+        say "shipping existing branch $SHIP_BRANCH (${RESULT_SHA:0:8})"
+    else
+        if [ "$NEW" -eq 0 ]; then
+            say "nothing to update."
+            exit 0
+        fi
+        step "1/5 merging $SOURCE_REMOTE/main into $TARGET_REMOTE/main"
+        # Drop a stale result from an earlier run, so it can never be shipped by mistake.
+        git branch -D "$LAND_BRANCH" >/dev/null 2>&1 || true
+        set +e
+        "$REPO_ROOT/scripts/sync-remote.sh" --no-fetch --merge --land "$LAND_BRANCH"
+        status=$?
+        set -e
+        if [ "$status" -eq 2 ]; then
+            say ""
+            say "The merge conflicts, nothing was pushed. Next:"
+            say "  scripts/ai.sh                          # let Claude Code resolve it and deploy"
+            say "  or resolve by hand, then: scripts/update.sh --ship <branch>"
+            exit 2
+        fi
+        [ "$status" -eq 0 ] || die "sync-remote.sh failed (exit $status)"
+        RESULT_SHA=$(git rev-parse "$LAND_BRANCH")
     fi
-    step "1/5 merging $SOURCE_REMOTE/main into $TARGET_REMOTE/main"
-    # Drop a stale result from an earlier run, so it can never be shipped by mistake.
-    git branch -D "$LAND_BRANCH" >/dev/null 2>&1 || true
-    set +e
-    "$REPO_ROOT/scripts/sync-remote.sh" --no-fetch --merge --land "$LAND_BRANCH"
-    status=$?
-    set -e
-    if [ "$status" -eq 2 ]; then
-        say ""
-        say "The merge conflicts, nothing was pushed. Next:"
-        say "  scripts/ai.sh                          # let Claude Code resolve it and deploy"
-        say "  or resolve by hand, then: scripts/update.sh --ship <branch>"
-        exit 2
+
+    git merge-base --is-ancestor "$TARGET_REMOTE/main" "$RESULT_SHA" \
+        || die "${RESULT_SHA:0:8} does not contain $TARGET_REMOTE/main; it would not fast-forward. Rebuild it on top of $TARGET_REMOTE/main."
+
+    # Guard rails from CLAUDE.md: upstream's private extensions must stay out.
+    if git ls-tree -r --name-only "$RESULT_SHA" | grep -qx 'extensions/manifest.json'; then
+        die "extensions/manifest.json is present in the result; remove it (see CLAUDE.md)"
     fi
-    [ "$status" -eq 0 ] || die "sync-remote.sh failed (exit $status)"
-    RESULT_SHA=$(git rev-parse "$LAND_BRANCH")
-fi
+    if git grep -nE 'SSH_PRIVATE_KEY_[A-Z]+_EXTENSION|extension-(invoicing|billing|services|sso)' "$RESULT_SHA" -- .github/workflows >/dev/null; then
+        die "a workflow references upstream's private extensions; remove it (see CLAUDE.md)"
+    fi
 
-git merge-base --is-ancestor "$TARGET_REMOTE/main" "$RESULT_SHA" \
-    || die "${RESULT_SHA:0:8} does not contain $TARGET_REMOTE/main; it would not fast-forward. Rebuild it on top of $TARGET_REMOTE/main."
+    # ------------------------------------------------------------ 2. CI
+    SYNC_BRANCH="sync/upstream-$(date +%Y-%m-%d)"
+    step "2/5 CI on $TARGET_REMOTE/$SYNC_BRANCH"
+    git push --quiet --force-with-lease "$TARGET_REMOTE" "$RESULT_SHA:refs/heads/$SYNC_BRANCH"
+    if [ "$SKIP_CI" -eq 1 ]; then
+        say "skipped (--skip-ci)"
+    else
+        wait_for_runs "$RESULT_SHA"
+    fi
 
-# Guard rails from CLAUDE.md: upstream's private extensions must stay out.
-if git ls-tree -r --name-only "$RESULT_SHA" | grep -qx 'extensions/manifest.json'; then
-    die "extensions/manifest.json is present in the result; remove it (see CLAUDE.md)"
+    # ------------------------------------------------------------ 3. main + image
+    step "3/5 push to $TARGET_REMOTE/main and build the image"
+    git --no-pager log --oneline --no-decorate -1 "$RESULT_SHA"
+    confirm "Push ${RESULT_SHA:0:8} to $TARGET_REMOTE/main and deploy it live?" || die "stopped before pushing main"
+    # Plain push: fails instead of overwriting if main moved in the meantime.
+    git push "$TARGET_REMOTE" "$RESULT_SHA:refs/heads/main"
+    wait_for_runs "$RESULT_SHA" "Build - Harbor"
 fi
-if git grep -nE 'SSH_PRIVATE_KEY_[A-Z]+_EXTENSION|extension-(invoicing|billing|services|sso)' "$RESULT_SHA" -- .github/workflows >/dev/null; then
-    die "a workflow references upstream's private extensions; remove it (see CLAUDE.md)"
-fi
-
-# ------------------------------------------------------------ 2. CI
-SYNC_BRANCH="sync/upstream-$(date +%Y-%m-%d)"
-step "2/5 CI on $TARGET_REMOTE/$SYNC_BRANCH"
-git push --quiet --force-with-lease "$TARGET_REMOTE" "$RESULT_SHA:refs/heads/$SYNC_BRANCH"
-if [ "$SKIP_CI" -eq 1 ]; then
-    say "skipped (--skip-ci)"
-else
-    wait_for_runs "$RESULT_SHA"
-fi
-
-# ------------------------------------------------------------ 3. main + image
-step "3/5 push to $TARGET_REMOTE/main and build the image"
-git --no-pager log --oneline --no-decorate -1 "$RESULT_SHA"
-confirm "Push ${RESULT_SHA:0:8} to $TARGET_REMOTE/main and deploy it live?" || die "stopped before pushing main"
-# Plain push: fails instead of overwriting if main moved in the meantime.
-git push "$TARGET_REMOTE" "$RESULT_SHA:refs/heads/main"
-wait_for_runs "$RESULT_SHA" "Build - Harbor"
 
 # ------------------------------------------------------------ 4. deploy
 IMAGE="$IMAGE_REPO:sha-$RESULT_SHA"

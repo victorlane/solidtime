@@ -1,0 +1,27 @@
+# Paths this fork owns. On an upstream sync the fork's state always wins here:
+# a path the fork deleted stays deleted, a path the fork has keeps the fork's
+# version. Upstream can never quietly restore or remove one of these.
+#
+# One path per line. Blank lines and # comments are ignored.
+# See CLAUDE.md for why each of these is here.
+
+# Upstream publishing pipelines this fork has no credentials for.
+.github/workflows/build-onpremise.yml
+.github/workflows/build-private.yml
+.github/workflows/build-public.yml
+
+# The only image build this fork actually uses, and the scheduled upstream sync.
+.github/workflows/build-harbor.yml
+.github/workflows/upstream-sync.yml
+
+# Enables upstream's private extensions, which this fork cannot clone.
+extensions/manifest.json
+
+# Fork-specific instructions and notes.
+CLAUDE.md
+RECOVERY-PLAN.md
+
+# Upstream workflows that only test or validate the private extensions.
+.github/workflows/extension-manifest-check.yml
+.github/workflows/phpunit-extensions.yml
+.github/workflows/playwright-extensions.yml
